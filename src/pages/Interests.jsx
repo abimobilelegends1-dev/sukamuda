@@ -1,13 +1,15 @@
 import React, { useMemo, useState } from "react";
 import "./Interests.css";
-import { useNavigate, useLocation } from "react-router-dom"; // <-- TAMBAH useLocation
+import { useNavigate, useLocation } from "react-router-dom";
 import { categories } from "../data/articles";
+import axios from "axios"; // <-- TAMBAHKAN INI untuk kirim data ke Laravel
 
 const Interests = () => {
   const navigate = useNavigate();
-  const location = useLocation();              // <-- TAMBAH INI
-  const registerData = location.state || {};    // <-- TAMBAH INI
+  const location = useLocation();
+  const registerData = location.state || {};    // Data dari halaman OTP
   const [selected, setSelected] = useState([]);
+  const [isLoading, setIsLoading] = useState(false); // <-- TAMBAHKAN INI biar tombol gak diklik 2x
 
   const interestOptions = useMemo(
     () => categories.map((item) => ({ slug: item.slug, label: item.label })),
@@ -19,6 +21,44 @@ const Interests = () => {
       setSelected(selected.filter((item) => item !== slug));
     } else {
       setSelected([...selected, slug]);
+    }
+  };
+
+  // ✅ FUNGSI BARU: Simpan minat ke Laravel, lalu pindah halaman
+  const handleSaveInterests = async () => {
+    if (selected.length === 0) return;
+
+    setIsLoading(true); // Mulai loading
+
+    try {
+      // ✅ PERBAIKAN: Ambil token dan name langsung dari localStorage (lebih aman)
+      const token = localStorage.getItem('token'); 
+      const name = localStorage.getItem('name');   
+
+      if (!token) {
+        alert("Sesi login tidak ditemukan. Silakan login ulang.");
+        navigate("/login");
+        return;
+      }
+
+      // 🔥 KIRIM DATA MINAT KE LARAVEL (POST /api/profile)
+      await axios.post('http://127.0.0.1:8000/api/profile', {
+        name: name,           // Wajib dikirim sesuai validasi ProfileController
+        interests: selected   // Kirim array minat yang dicentang user
+      }, {
+        headers: { 
+          Authorization: `Bearer ${token}` // Wajib kirim token supaya Laravel ngerti user siapa
+        }
+      });
+
+      // Kalau Laravel udah sukses nyimpen, baru pindah ke halaman Success
+      navigate("/success", { state: registerData });
+
+    } catch (error) {
+      console.error("Gagal menyimpan minat:", error);
+      alert("Terjadi kesalahan saat menyimpan minat. Coba lagi.");
+    } finally {
+      setIsLoading(false); // Selesai loading
     }
   };
 
@@ -81,20 +121,24 @@ const Interests = () => {
 
         {/* Actions */}
         <div className="card-actions">
-          {/* ✅ BENERIN: lempar registerData ke Success */}
+          {/* Tombol Lewati (Tidak perlu simpan minat) */}
           <button className="btn-skip" onClick={() => navigate("/success", { state: registerData })}>
             Lewati
           </button>
+          
+          {/* ✅ UBAH TOMBOL INI: Pakai fungsi handleSaveInterests */}
           <button
             className={`btn-next ${selected.length > 0 ? "btn-next-active" : ""}`}
-            onClick={() => navigate("/success", { state: registerData })}  
-            disabled={selected.length === 0}
+            onClick={handleSaveInterests}  
+            disabled={selected.length === 0 || isLoading} // Matikan tombol kalau lagi loading
           >
-            <span>Selanjutnya</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="5" y1="12" x2="19" y2="12"/>
-              <polyline points="12 5 19 12 12 19"/>
-            </svg>
+            <span>{isLoading ? "Menyimpan..." : "Selanjutnya"}</span>
+            {!isLoading && ( // Ikon ilang kalau lagi loading
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12"/>
+                <polyline points="12 5 19 12 12 19"/>
+              </svg>
+            )}
           </button>
         </div>
       </div>

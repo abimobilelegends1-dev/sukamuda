@@ -2,10 +2,8 @@
 
 namespace App\Models;
 
-// <--- SAYA TAMBAHKAN INI AGAR TIDAK ERROR
 use App\Models\Article;
 use App\Models\Comment; 
-
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -20,20 +18,16 @@ class User extends Authenticatable implements MustVerifyEmail
 
     /**
      * The attributes that are mass assignable.
-     * * Semua kolom profil Sukamuda sudah masuk ke sini agar bisa disimpan lewat ProfileController.
+     * 
+     * ⚠️ KEAMANAN: Kolom 'role' & kolom yang tidak dipakai di Form Profil DIHAPUS.
+     * Hanya kolom yang benar-benar dipakai di React Profile.jsx yang boleh masuk sini.
      */
     protected $fillable = [
         'name',
         'email',
         'password',
-        'role',
         'avatar',
         'bio',
-        'phone',
-        'birth_date',
-        'gender',
-        'instagram_url',
-        'linkedin_url',
         'profession',
         'school_name', 
         'interests', 
@@ -49,7 +43,8 @@ class User extends Authenticatable implements MustVerifyEmail
 
     /**
      * Get the attributes that should be cast.
-     * * Sangat penting: 'interests' => 'array' memastikan data JSON di database 
+     * 
+     * Sangat penting: 'interests' => 'array' memastikan data JSON di database 
      * dikonversi menjadi array murni saat sampai di React (mencegah error .map())
      */
     protected function casts(): array
@@ -57,7 +52,6 @@ class User extends Authenticatable implements MustVerifyEmail
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
-            'birth_date' => 'date',
             'interests' => 'array', 
         ];
     }
@@ -75,11 +69,11 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     public function comments(): HasMany
     {
-        return $this->hasMany(Comment::class); // Sekarang ini aman karena sudah import
+        return $this->hasMany(Comment::class);
     }
 
     /**
-     * Relasi untuk fitur Like (Tab "Disukai" di Profil).
+     * Relasi untuk fitur Like (Tab "Favorite" di Profil).
      * Menghubungkan User ke Article melalui tabel perantara 'article_likes'.
      */
     public function favorites(): BelongsToMany

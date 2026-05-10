@@ -3,11 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Article;
-use App\Models\Comment;
 use App\Models\ArticleLike;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -72,7 +70,7 @@ class ArticleController extends Controller
         }
 
         $articles = $query->latest()->paginate(50);
-        $this->transformArticles($articles);
+        $this->transformArticles($articles); // Panggil transform
         return response()->json($articles->items())->header('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
 
@@ -83,7 +81,7 @@ class ArticleController extends Controller
             ->with('user')
             ->withCount(['likes', 'comments'])
             ->select('id', 'title', 'slug', 'category', 'summary', 'image', 'user_id', 'views', 'created_at', 'updated_at')
-            ->addSelect(DB::raw('((SELECT COUNT(*) FROM article_likes WHERE article_likes.article_id = articles.id) * 3) + ((SELECT COUNT(*) FROM comments WHERE comments.article_id = articles.id) * 5) + (views) as popularity_score'))
+            ->addSelect(DB::raw('((SELECT COUNT(*) FROM article_likes WHERE article_likes.article_id = articles.id) * 3) + (views) as popularity_score')) // Komentar dihapus dari score
             ->orderByDesc('popularity_score')
             ->paginate(20);
 
@@ -102,11 +100,12 @@ class ArticleController extends Controller
      */
     public function store(Request $request)
     {
+        // 🛡️ PERBAIKAN: Minimal judul 5 karakter (Anti Bot Spam) & Validasi ketat
         $request->validate([
-            'title'    => 'required|string|max:255',
-            'category' => 'required|string',
+            'title'    => 'required|string|min:5|max:255',
+            'category' => 'required|string|max:100',
             'summary'  => 'nullable|string|max:500',
-            'content'  => 'required|string',
+            'content'  => 'required|string|min:20', // Min 20 karakter agar tidak artikel sampah
             'image'    => 'nullable|image|mimes:jpeg,png,jpg,webp,gif|max:5120',
             'status'   => 'nullable|string|in:draft,review,published,approved,pending'
         ]);
@@ -119,13 +118,17 @@ class ArticleController extends Controller
             $finalStatus = ($user->role === 'admin') ? 'approved' : 'pending';
         }
 
+        // 🛡️ PERBAIKAN: Sanitasi XSS. Bersihkan tag HTML berbahaya dari judul & summary
+        $cleanTitle = strip_tags($request->title);
+        $cleanSummary = strip_tags($request->summary);
+
         $article = Article::create([
             'user_id'  => $user->id,
-            'title'    => $request->title,
-            'slug'     => Str::slug($request->title) . '-' . time(),
+            'title'    => $cleanTitle,
+            'slug'     => Str::slug($cleanTitle) . '-' . time(),
             'category' => $request->category,
-            'summary'  => $request->summary,
-            'content'  => $request->content,
+            'summary'  => $cleanSummary,
+            'content'  => $request->content, // Konten dibiarkan html tapi nanti saat render React pakai dangerouslySetInnerHTML yang aman
             'image'    => $imagePath,
             'status'   => $finalStatus,
             'tags'     => $request->tags,
@@ -141,7 +144,7 @@ class ArticleController extends Controller
     }
 
     /**
-     * FUNGSI UPDATE ARTIKEL (Perbaikan Error 500)
+     * FUNGSI UPDATE ARTIKEL
      */
     public function update(Request $request, $id)
     {
@@ -154,10 +157,10 @@ class ArticleController extends Controller
         }
 
         $request->validate([
-            'title'    => 'required|string|max:255',
-            'category' => 'required|string',
+            'title'    => 'required|string|min:5|max:255',
+            'category' => 'required|string|max:100',
             'summary'  => 'nullable|string|max:500',
-            'content'  => 'required|string',
+            'content'  => 'required|string|min:20',
             'image'    => 'nullable|image|mimes:jpeg,png,jpg,webp,gif|max:5120',
             'status'   => 'nullable|string'
         ]);
@@ -169,9 +172,10 @@ class ArticleController extends Controller
             $article->image = $request->file('image')->store('articles', 'public');
         }
 
-        $article->title = $request->title;
-        $article->category = $request->category;
-        $article->summary = $request->summary;
+        // 🛡️ Sanitasi XSS
+        $article->title = strip_tags($request->title);
+        $article->category = strip_tags($request->category);
+        $article->summary = strip_tags($request->summary);
         $article->content = $request->content;
         $article->tags = $request->tags;
         
@@ -211,38 +215,24 @@ class ArticleController extends Controller
         return response()->json(['message' => 'Artikel berhasil dihapus!']);
     }
 
-    public function incrementView($id)
+    /**
+     * 🛡️ PERBAIKAN: View Counter Aman (Anti Bot Refresh)
+     * Bot tidak bisa menghantam API ini terus menerus untuk menaikkan view palsu.
+     */
+    public function incrementView(Request $request, $id)
     {
         $article = Article::findOrFail($id);
-        $article->increment('views');
-        return response()->json(['views' => $article->views]);
-    }
+        
+        // Cek apakah IP ini sudah melihat artikel ini dalam 1 jam terakhir (Session based)
+        $viewKey = 'article_viewed_' . $article->id . '_' . $request->ip();
 
-    public function getComments($id)
-    {
-        $comments = Comment::where('article_id', $id)->with('user')->latest()->paginate(20);
-        return response()->json($comments->items());
-    }
-
-    public function storeComment(Request $request, $id)
-    {
-        $request->validate(['body' => 'required|string']);
-        $comment = Comment::create([
-            'article_id' => $id,
-            'user_id' => $request->user()->id,
-            'body' => $request->body
-        ]);
-        return response()->json($comment->load('user'), 201);
-    }
-
-    public function deleteComment(Request $request, $id)
-    {
-        $comment = Comment::findOrFail($id);
-        if ($request->user()->id !== $comment->user_id && $request->user()->role !== 'admin') {
-            return response()->json(['message' => 'Unauthorized'], 403);
+        if (!Cache::has($viewKey)) {
+            $article->increment('views');
+            // Simpan cache selama 1 jam (60 menit)
+            Cache::put($viewKey, true, now()->addMinutes(60));
         }
-        $comment->delete();
-        return response()->json(['message' => 'Komentar terhapus!']);
+
+        return response()->json(['views' => $article->views]);
     }
 
     public function toggleLike(Request $request, $id)

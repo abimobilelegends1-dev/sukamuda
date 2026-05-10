@@ -8,17 +8,20 @@ const Success = () => {
   const location = useLocation();
   const { login } = useAuth();
 
-  // Ambil data asli dari halaman Register (nama, email)
+  // Ambil data dari state navigate (kalau ada), atau fallback ke localStorage
   const registerData = location.state || {};
+  const userName = registerData.name || localStorage.getItem('name') || 'Pengguna Sukamuda';
+  const userEmail = registerData.email || 'user@sukamuda.com';
 
+  // ✅ FUNGSI LANGSUNG KE HOME (Tanpa ke Profile)
   const handleExplore = () => {
     login({
-      name: registerData.name || 'Pengguna Sukamuda',
-      email: registerData.email || 'user@sukamuda.com',
+      name: userName,
+      email: userEmail,
       role: 'user',
       joinedAt: new Date().toISOString(),
     });
-    navigate('/');
+    navigate('/'); // Langsung ke Home
   };
 
   return (
@@ -101,7 +104,7 @@ const Success = () => {
           </div>
         </div>
 
-        {/* CTA Button */}
+        {/* CTA Button - Kembali ke aslinya, langsung ke Home */}
         <button className="btn-explore" onClick={handleExplore}>
           <span>Mulai Jelajahi</span>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

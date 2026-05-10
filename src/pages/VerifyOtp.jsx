@@ -71,16 +71,25 @@ const VerifyOtp = () => {
     setLoading(true);
 
     try {
-      await axios.post('/api/verify-otp', {
+      // ✅ TAMBAHAN: Tangkap response dari Laravel
+      const response = await axios.post('/api/verify-otp', {
         email: userData?.email,
         name: userData?.name,
         password: userData?.password,
         otp: otp.join(""),
       });
 
+      // ✅ TAMBAHAN: Ambil token dan name dari balikan Laravel
+      const token = response.data.token;
+      const name = response.data.user.name;
+
+      // ✅ TAMBAHAN: Simpan ke localStorage biar bisa dipakai di halaman Interests
+      localStorage.setItem('token', token);
+      localStorage.setItem('name', name);
+
       alert("Verifikasi berhasil! Yuk pilih minatmu.");
 
-      // ✅ BENERIN: lempar userData ke Interests
+      // KODE ASLI KAMU TETAP DI BAWAH INI
       navigate('/interests', { state: userData });
 
     } catch (error) {

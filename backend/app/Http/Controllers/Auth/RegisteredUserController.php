@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\Otp;
-use App\Mail\RegisterOtpMail; // Gunakan Mailer yang baru
+use App\Mail\RegisterOtpMail;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Hash;
@@ -17,7 +17,6 @@ class RegisteredUserController extends Controller
 {
     /**
      * TAHAP 1: Menerima Pendaftaran & Kirim OTP Awal
-     * REVISI: Menggunakan Queue agar tidak loading lama
      */
     public function store(Request $request): JsonResponse
     {
@@ -27,10 +26,9 @@ class RegisteredUserController extends Controller
             'password' => ['required', 'confirmed'],
         ]);
 
-        $otpCode = rand(100000, 999999);
+        $otpCode = random_int(100000, 999999); // Diubah ke random_int lebih aman
 
         try {
-            // Update atau buat OTP baru (Berlaku 15 Menit)
             Otp::updateOrCreate(
                 ['email' => $request->email],
                 [
@@ -39,7 +37,6 @@ class RegisteredUserController extends Controller
                 ]
             );
 
-            // KIRIM EMAIL PAKE QUEUE (Daftar jadi Cepet!)
             Mail::to($request->email)->send(new RegisterOtpMail($request->name, $otpCode));
 
             return response()->json([
@@ -57,13 +54,12 @@ class RegisteredUserController extends Controller
 
     /**
      * FITUR: Kirim Ulang OTP
-     * REVISI: Menggunakan Queue
      */
     public function resendOtp(Request $request): JsonResponse
     {
         $request->validate(['email' => 'required|email']);
         
-        $otpCode = rand(100000, 999999);
+        $otpCode = random_int(100000, 999999); // Diubah ke random_int lebih aman
 
         try {
             Otp::updateOrCreate(
@@ -74,7 +70,6 @@ class RegisteredUserController extends Controller
                 ]
             );
 
-            // KIRIM ULANG PAKE QUEUE
             Mail::to($request->email)->send(new RegisterOtpMail('User SukaMuda', $otpCode));
 
             return response()->json([
@@ -92,6 +87,7 @@ class RegisteredUserController extends Controller
 
     /**
      * TAHAP 2: Verifikasi OTP & Buat Akun
+     * ✅ DITAMBAHKAN: Generate Token Sanctum
      */
     public function verifyOtp(Request $request): JsonResponse
     {
@@ -100,6 +96,7 @@ class RegisteredUserController extends Controller
             'otp'      => 'required|string|size:6',
             'name'     => 'required|string',
             'password' => 'required',
+            'interests' => 'nullable|array', // Opsional: kalau React langsung kirim saat OTP
         ]);
 
         $otpData = Otp::where('email', $request->email)
@@ -133,16 +130,21 @@ class RegisteredUserController extends Controller
                 'email'             => $request->email,
                 'password'          => Hash::make($request->password),
                 'email_verified_at' => Carbon::now(),
+                'interests'         => $request->interests ?? [], // Inisialisasi kosong atau isi
             ]);
 
             $otpData->delete();
 
             Auth::login($user);
 
+            // ✅✅✅ TAMBAHAN PENTING: Buat Token untuk React ✅✅✅
+            $token = $user->createToken('auth_token')->plainTextToken;
+
             return response()->json([
                 'status'  => 'success',
                 'message' => 'Verifikasi berhasil, akun telah aktif!',
-                'user'    => $user
+                'user'    => $user,
+                'token'   => $token 
             ], 201);
 
         } catch (\Exception $e) {

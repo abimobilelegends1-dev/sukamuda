@@ -18,14 +18,14 @@ return new class extends Migration
             $table->timestamp('email_verified_at')->nullable();
             $table->string('password');
             
-            // --- Tambahan Kolom Profil Sukamuda ---
-            $table->string('role')->default('user');
+            // --- Kolom Profil Sukamuda (Sesuai dengan React Profile.jsx) ---
+            $table->string('role')->default('user'); // Default aman: user biasa
             $table->string('avatar')->nullable();
             $table->text('bio')->nullable();
             $table->string('profession')->nullable();
             $table->string('school_name')->nullable();
             $table->json('interests')->nullable();
-            // --------------------------------------
+            // -------------------------------------------------------------
 
             $table->rememberToken();
             $table->timestamps();

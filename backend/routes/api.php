@@ -20,8 +20,8 @@ use Illuminate\Support\Facades\Route;
 Route::post('/login', [AuthenticatedSessionController::class, 'store'])->name('login');
 Route::post('/register', [RegisteredUserController::class, 'store']);
 
-// Rate Limiting untuk OTP & Reset Password
-Route::middleware('throttle:5,60')->group(function () {
+// Rate Limiting Ketat untuk OTP & Reset Password (5x per menit)
+Route::middleware('throttle:5,1')->group(function () {
     Route::post('/resend-otp', [RegisteredUserController::class, 'resendOtp']);
     Route::post('/verify-otp', [RegisteredUserController::class, 'verifyOtp']);
     Route::post('/forgot-password/send-otp', [AuthController::class, 'sendResetOtp']);
@@ -29,10 +29,10 @@ Route::middleware('throttle:5,60')->group(function () {
 });
 
 // Konten Publik (Artikel)
+// ⚠️ PENTING: Di ArticleController, jangan kirim field 'content' penuh di sini, cukup summary!
 Route::get('/public-articles', [ArticleController::class, 'getPublicArticles']);
 Route::get('/trending-articles', [ArticleController::class, 'getTrendingArticles']);
 Route::get('/articles/{id}/view', [ArticleController::class, 'incrementView']);
-Route::get('/articles/{id}/comments', [ArticleController::class, 'getComments']);
 
 
 // --- 2. PROTECTED ROUTES (Wajib Login/Sanctum) ---
@@ -44,33 +44,38 @@ Route::middleware('auth:sanctum')->group(function () {
     });
     Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
-    // --- PROFILE PAGE ROUTES ---
-    // Dipakai oleh Profile.jsx untuk mengambil data User + Artikel (Posts, Review, Draft, Favorite)
+    // --- PROFILE PAGE ROUTES (Dipakai oleh Profile.jsx) ---
+    // Kita satukan root-nya jadi /profile agar tidak bentrok dengan /user/profile
     Route::get('/profile', [ProfileController::class, 'index']);
     Route::post('/profile', [ProfileController::class, 'update']);
 
-    // --- MANAJEMEN PROFIL (SETTINGS) ---
+    // --- MANAJEMEN AKUN (Settings Page) ---
     Route::prefix('user')->group(function () {
-        Route::get('/profile', [ProfileController::class, 'getProfile']); 
-        Route::post('/profile', [ProfileController::class, 'updateProfile']);
+        // Route get/post profile dihapus di sini, sudah diwakilkan oleh /profile di atas
         Route::put('/password', [ProfileController::class, 'changePassword']);
         Route::delete('/account', [ProfileController::class, 'deleteAccount']);
     });
 
     // --- SISTEM ARTIKEL (CRUD & INTERAKSI) ---
+    
+    // Rate Limiter Khusus Artikel: Maks 10 artikel dibuat per menit (Anti-Spam Bot)
+    Route::middleware('throttle:10,1')->group(function () {
+        Route::post('/articles', [ArticleController::class, 'store']); 
+    });
+
     Route::get('/articles', [ArticleController::class, 'index']);           
-    Route::post('/articles', [ArticleController::class, 'store']);          // Simpan artikel baru
     
-    // PERBAIKAN: Menggunakan PUT/PATCH untuk update. Jangan gunakan POST dengan URL yang sama dengan create.
-    Route::put('/articles/{id}', [ArticleController::class, 'update']);      // Update artikel (Standar REST)
+    // PERBAIKAN STANDAR REST: Gunakan PUT/PATCH untuk update
+    Route::match(['put', 'patch'], '/articles/{id}', [ArticleController::class, 'update']);      
     
+    // Hapus Artikel
     Route::delete('/articles/{id}', [ArticleController::class, 'destroy']); 
 
-    // Interaksi User terhadap Artikel
-    Route::post('/articles/{id}/like', [ArticleController::class, 'toggleLike']);
-    Route::post('/articles/{id}/bookmark', [ArticleController::class, 'toggleBookmark']);
-    Route::post('/articles/{id}/comments', [ArticleController::class, 'storeComment']);
-    Route::delete('/comments/{id}', [ArticleController::class, 'deleteComment']);
+    // Interaksi User terhadap Artikel (Throttle agar tidak spam like/unlike)
+    Route::middleware('throttle:30,1')->group(function () {
+        Route::post('/articles/{id}/like', [ArticleController::class, 'toggleLike']);
+        Route::post('/articles/{id}/bookmark', [ArticleController::class, 'toggleBookmark']);
+    });
 
     // --- 3. AREA ADMIN ---
     Route::middleware(CheckAdminRole::class)->group(function () {

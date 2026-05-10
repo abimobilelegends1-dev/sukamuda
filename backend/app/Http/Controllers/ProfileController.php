@@ -8,150 +8,151 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class ProfileController extends Controller
 {
     public function index(Request $request)
     {
         try {
-            // 1. Ambil user yang sedang login
             $user = $request->user();
 
             if (!$user) {
                 return response()->json(['message' => 'User tidak ditemukan'], 401);
             }
 
-            // 2. Ambil semua artikel user dan filter berdasarkan status
-            $allArticles = Article::where('user_id', $user->id)->get();
+            // ⚡ PERBAIKAN PERFORMA: Pisah query per status agar tidak membebani memori
+            // Hanya ambil kolom yang dibutuhkan untuk list (tanpa 'content')
+            $baseQuery = Article::where('user_id', $user->id)->select('id', 'title', 'slug', 'category', 'image', 'summary', 'status', 'created_at', 'updated_at');
 
-            // PENTING: Gunakan string exact sesuai database Anda
-            $posts = $allArticles->where('status', 'approved')->values();
-            $drafts = $allArticles->where('status', 'draft')->values();
-            $pending = $allArticles->where('status', 'pending')->values();
-            $rejected = $allArticles->where('status', 'rejected')->values();
+            $posts    = (clone $baseQuery)->where('status', 'approved')->latest()->get();
+            $drafts   = (clone $baseQuery)->where('status', 'draft')->latest()->get();
+            $pending  = (clone $baseQuery)->where('status', 'pending')->latest()->get();
+            $rejected = (clone $baseQuery)->where('status', 'rejected')->latest()->get();
 
-            // 3. Load favorites (artikel yang di-like)
-            $favorites = $user->favorites()->get();
+            // Load favorites dengan data user (author) sekaligus
+            $favorites = $user->favorites()
+                ->select('articles.id', 'title', 'slug', 'category', 'image', 'summary', 'status', 'articles.user_id', 'articles.created_at', 'articles.updated_at')
+                ->with('user:user_id,name') // Load relasi user untuk nama author
+                ->get();
 
-            // 4. Siapkan data response
             $data = [
-                'name' => $user->name,
-                'email' => $user->email,
-                'bio' => $user->bio ?? '',
+                'name'       => $user->name,
+                'email'      => $user->email,
+                'bio'        => $user->bio ?? '',
                 'profession' => $user->profession ?? '',
                 'schoolName' => $user->school_name ?? '',
-                'interests' => is_array($user->interests) ? $user->interests : [],
-                'avatar' => $user->avatar ? asset('storage/' . $user->avatar) : null,
+                'interests'  => is_array($user->interests) ? $user->interests : [],
+                'avatar'     => $user->avatar ? asset('storage/' . $user->avatar) : null,
                 
-                // List Artikel
-                'posts' => $this->formatArticles($posts),
-                'drafts' => $this->formatArticles($drafts),
-                'pending' => $this->formatArticles($pending),
-                'rejected' => $this->formatArticles($rejected),
-                'favorites' => $this->formatArticles($favorites),
+                // Kirim data yang sudah diformat
+                'posts'      => $this->formatArticles($posts),
+                'drafts'     => $this->formatArticles($drafts),
+                'pending'    => $this->formatArticles($pending),
+                'rejected'   => $this->formatArticles($rejected),
+                'favorites'  => $this->formatArticles($favorites),
             ];
 
-            return response()->json([
-                'message' => 'Success',
-                'data' => $data
-            ]);
+            return response()->json(['message' => 'Success', 'data' => $data]);
 
         } catch (\Exception $e) {
             Log::error("Profile Index Error: " . $e->getMessage());
-            return response()->json([
-                'message' => 'Terjadi kesalahan pada server',
-                'error' => $e->getMessage()
-            ], 500);
+            return response()->json(['message' => 'Terjadi kesalahan pada server'], 500);
         }
     }
 
     public function update(Request $request)
     {
         try {
-            // 1. Validasi input
-            $request->validate([
-                'name' => 'required|string|max:255',
-                'bio' => 'nullable|string|max:500',
+            // 1. Validasi input (Max file disamakan dengan frontend: 5120 KB = 5MB)
+            $validated = $request->validate([
+                'name'       => 'required|string|max:255',
+                'bio'        => 'nullable|string|max:500',
                 'profession' => 'nullable|string|max:100',
                 'schoolName' => 'nullable|string|max:100',
-                'interests' => 'nullable|array',
-                'avatarFile' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+                'interests'  => 'nullable|array',
+                'avatarFile' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:5120', 
             ]);
 
             $user = $request->user();
 
-            // 2. Update teks biasa
-            $user->name = $request->name;
-            $user->bio = $request->bio;
-            $user->profession = $request->profession;
-            $user->school_name = $request->schoolName; // Simpan ke snake_case DB
+            // 🛡️ PERBAIKAN KEAMANAN: Sanitasi XSS (Bersihkan tag HTML berbahaya)
+            $user->name       = strip_tags($request->name);
+            $user->bio        = strip_tags($request->bio);
+            $user->profession = strip_tags($request->profession);
+            $user->school_name = strip_tags($request->schoolName);
             
-            // 3. Update interests (JSON)
-            if ($request->has('interests')) {
-                 $user->interests = $request->interests;
+            // 3. Update interests (Pastikan isinya aman)
+            if ($request->has('interests') && is_array($request->interests)) {
+                $safeInterests = array_filter($request->interests, fn($item) => is_string($item));
+                $user->interests = array_map('strip_tags', $safeInterests); 
             }
             
             // 4. Handle Upload Avatar
             if ($request->hasFile('avatarFile')) {
-                // Hapus avatar lama jika ada
                 if ($user->avatar) {
                     Storage::disk('public')->delete($user->avatar);
                 }
-                $path = $request->file('avatarFile')->store('avatars', 'public');
+                $fileName = Str::uuid() . '.' . $request->file('avatarFile')->extension();
+                $path = $request->file('avatarFile')->storeAs('avatars', $fileName, 'public');
                 $user->avatar = $path;
             }
 
             $user->save();
 
-            // 5. Kirim ulang data profil terbaru setelah update
+            // 5. Kirim ulang data profil terbaru
             return $this->index($request);
 
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json(['message' => 'Validasi gagal', 'errors' => $e->errors()], 422);
         } catch (\Exception $e) {
             Log::error("Profile Update Error: " . $e->getMessage());
-            return response()->json(['message' => 'Gagal update profil', 'error' => $e->getMessage()], 500);
+            return response()->json(['message' => 'Gagal update profil'], 500);
         }
     }
 
     /**
      * Helper function untuk format array artikel
-     * DIPERBAIKI: Menggunakan foreach dengan continue agar error pada satu artikel tidak menghentikan semua.
      */
     private function formatArticles($articles)
     {
-        // Cek jika kosong
         if (!$articles || $articles->isEmpty()) {
             return [];
         }
 
-        // Gunakan foreach untuk safety
         $formatted = [];
         foreach ($articles as $article) {
-            // Skip jika object article tidak valid
             if (!$article) continue;
 
             try {
+                // ✅ PERBAIKAN: Cek nama author secara aman
+                $authorName = null;
+                if ($article->relationLoaded('user') && $article->user) {
+                    $authorName = $article->user->name;
+                } elseif (isset($article->user_id)) {
+                    // Fallback: Jika relasi tidak ke-load, langsung ambil dari DB (jarang terjadi)
+                    $authorName = User::where('id', $article->user_id)->value('name');
+                }
+
                 $formatted[] = [
-                    'id' => $article->id,
-                    'title' => $article->title ?? 'Tanpa Judul',
-                    'slug' => $article->slug ?? '',
-                    'category' => $article->category ?? 'Umum',
-                    // Cek gambar
-                    'image' => !empty($article->image) 
-                        ? (filter_var($article->image, FILTER_VALIDATE_URL) ? $article->image : asset('storage/' . $article->image)) 
-                        : null,
-                    'summary' => $article->summary ?? '',
-                    'content' => $article->content ?? '',
-                    'status' => $article->status,
+                    'id'        => $article->id,
+                    'title'     => $article->title ?? 'Tanpa Judul',
+                    'slug'      => $article->slug ?? '',
+                    'category'  => $article->category ?? 'Umum',
+                    'image'     => !empty($article->image) 
+                                    ? (filter_var($article->image, FILTER_VALIDATE_URL) ? $article->image : asset('storage/' . $article->image)) 
+                                    : null,
+                    'summary'   => $article->summary ?? '',
+                    'status'    => $article->status,
+                    'author'    => ['name' => $authorName], // Ini yang dibaca oleh React: fav.author?.name
                     'createdAt' => $article->created_at,
                     'updatedAt' => $article->updated_at,
                 ];
             } catch (\Exception $e) {
-                // Jika ada error pada artikel tertentu, lewati saja (jangan blok semua)
                 continue;
             }
         }
 
-        // Kembalikan array (sudah otomatis ter-reset indexnya 0,1,2..)
         return array_values($formatted);
     }
 }
